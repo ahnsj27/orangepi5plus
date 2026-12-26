@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=RK3588 Face Recognition
+Comment=RK3588 NPU Face Recognition GUI Demo
+Exec=/home/orangepi/face_recognition/run_gui.sh
+Path=/home/orangepi/face_recognition
+Icon=camera-photo
+Terminal=false
+Categories=Development;Utility;
+StartupNotify=true

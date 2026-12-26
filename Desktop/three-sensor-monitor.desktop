@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=3종 센서 모니터
+Comment=ZEH100 / ZPHS01C / ZCE04B
+Exec="/home/orangepi/nfs/winsen/three_sensor_monitor/run_three_sensor_monitor.sh"
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Utility;
+StartupNotify=true

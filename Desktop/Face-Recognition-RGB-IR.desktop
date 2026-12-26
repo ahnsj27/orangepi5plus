@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=RGB IR Face Recognition
+Comment=Orange Pi 5 Plus RGB/IR Face Recognition with RKNN
+Exec="/home/orangepi/nfs/rgb_ir/face_recognition/run_gui_face_recognition.sh"
+Path=/home/orangepi/nfs/rgb_ir/face_recognition
+Icon=camera-photo
+Terminal=true
+Categories=Utility;Development;
+StartupNotify=true

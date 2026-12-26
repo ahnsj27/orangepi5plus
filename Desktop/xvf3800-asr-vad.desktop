@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=XVF3800 VAD ASR
+Comment=XVF3800 SenseVoice RKNN VAD Realtime STT
+Exec=/home/orangepi/xvf3800/run_asr_window_vad.sh
+Icon=audio-input-microphone
+Terminal=false
+StartupNotify=true
+Categories=AudioVideo;Audio;Utility;
+Path=/home/orangepi/xvf3800

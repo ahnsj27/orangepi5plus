@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=DEEPX DX-Stream Demo Launcher
+Comment=Run DEEPX demos including FW1193 4CH 2x2 detection
+Exec=/home/orangepi/nfs/deepx/dx-all-suite/dx-runtime/dx_stream/run_demo_gui_desktop.sh
+Icon=video-display
+Terminal=false
+Categories=AudioVideo;Development;
+StartupNotify=true

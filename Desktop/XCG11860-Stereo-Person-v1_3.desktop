@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=XCG11860 Stereo Person v1.3
+Comment=Run XCG11860 stereo depth and DEEPX person detection
+Exec=/home/orangepi/nfs/stereo/run_xcg11860_stereo_depth_deepx_person_v1_3.sh
+Path=/home/orangepi/nfs/stereo
+Icon=camera-video
+Terminal=true
+StartupNotify=true
+Categories=Development;Utility;

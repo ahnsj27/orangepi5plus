@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=SenseVoice RKNN WAV STT GUI
+Comment=SenseVoice RKNN WAV STT GUI for OrangePi 5 Plus
+Exec=/home/orangepi/SenseVoiceSmall-RKNN2/run_sensevoice_gui.sh
+Path=/home/orangepi/SenseVoiceSmall-RKNN2
+Terminal=false
+StartupNotify=true
+Categories=AudioVideo;Audio;Utility;
+Icon=audio-input-microphone

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=OrangePi Three Camera
+Name[ko]=OrangePi 3종 카메라 대시보드
+Comment=Single UVC + RGB IR + Stereo dashboard
+Exec=/bin/bash "/home/orangepi/nfs/orangepi_three_camera/run_orangepi_three_camera.sh"
+Path=/home/orangepi/nfs/orangepi_three_camera
+Icon=camera-video
+Terminal=false
+Categories=AudioVideo;Video;
+StartupNotify=false

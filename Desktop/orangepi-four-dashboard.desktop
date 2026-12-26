@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=OrangePi 5 Plus Four Dashboard
+Name[ko]=OrangePi 5 Plus 통합 대시보드
+Comment=Stereo, RGB-IR face recognition, BMS and sensors
+Exec=/bin/bash "/home/orangepi/nfs/orangepi_four_dashboard/run_orangepi_four_dashboard.sh"
+Path=/home/orangepi/nfs/orangepi_four_dashboard
+Icon=video-display
+Terminal=false
+Categories=AudioVideo;Video;
+StartupNotify=false

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=OrangePi UVC + DX-M1
+Comment=UVC camera and DX-M1 object detection
+Exec=/bin/bash "/home/orangepi/nfs/single_uvc/orangepi_uvc_dxm1/run_orangepi_uvc_dxm1.sh"
+Icon=camera-web
+Terminal=false
+Categories=AudioVideo;Video;
+StartupNotify=false

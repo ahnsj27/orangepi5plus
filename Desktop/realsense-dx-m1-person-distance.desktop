@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=RealSense DX-M1 Person Distance Demo
+Comment=Run RealSense D435 + DX-M1 person distance demo
+Exec=/home/orangepi/realsense_demo/run_person_distance_demo.sh
+Path=/home/orangepi/realsense_demo
+Terminal=false
+StartupNotify=false
+Categories=Development;Utility;
+Icon=camera-video

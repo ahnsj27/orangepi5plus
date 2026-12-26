@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Orange Pi Temperature Monitor
+Comment=Orange Pi CPU/NPU Temperature Monitor
+Exec=/home/orangepi/.local/bin/cpu-temp-monitor
+Icon=utilities-system-monitor
+Terminal=false
+Categories=Utility;System;Monitor;
+StartupNotify=true

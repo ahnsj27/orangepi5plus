@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=BMS Monitor
+Name[ko]=BMS 모니터
+Comment=JBD BMS voltage, current, SOC and cell monitor
+Comment[ko]=BMS 전압·전류·잔량·셀 정보 모니터
+Exec=/bin/bash "/home/orangepi/nfs/bms/run_bms_monitor.sh"
+Path=/home/orangepi/nfs/bms
+Icon=battery
+Terminal=false
+StartupNotify=false
+Categories=Utility;

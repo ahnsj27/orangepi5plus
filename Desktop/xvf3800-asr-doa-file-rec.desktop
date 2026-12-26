@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=XVF3800 ASR DOA WAV REC
+Comment=XVF3800 SenseVoice RKNN ASR with DOA, WAV Playback, File STT and Recording
+Exec=/home/orangepi/xvf3800/run_asr_window_doa_file_rec.sh
+Icon=audio-input-microphone
+Terminal=false
+StartupNotify=true
+Categories=AudioVideo;Audio;Utility;
+Path=/home/orangepi/xvf3800
