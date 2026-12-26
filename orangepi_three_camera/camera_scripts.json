@@ -1,0 +1,5 @@
+{
+  "uvc": "/home/orangepi/nfs/single_uvc/orangepi_uvc_dxm1/run_orangepi_uvc_dxm1.sh",
+  "face": "/home/orangepi/nfs/rgb_ir/face_recognition/run_gui_face_recognition.sh",
+  "stereo": "/home/orangepi/nfs/stereo/run_xcg11860_stereo_depth_deepx_person_v1_3.sh"
+}

@@ -1,0 +1,7 @@
+{
+  "host": "127.0.0.1",
+  "port": 8000,
+  "tunnel": true,
+  "sensor_json": "/home/orangepi/nfs/orangepi_sensor_web/data/latest.json",
+  "sensor_script": "/home/orangepi/nfs/orangepi_four_dashboard/apps/three_sensor_monitor.py"
+}

@@ -1,0 +1,35 @@
+camera:
+  # TmSDK 저장소의 Modules/Shared/Managed/Python 경로
+  tm_sdk_python: /opt/TmSDK/Modules/Shared/Managed/Python
+  index: 0
+  format: Y16
+  width: 160
+  height: 120
+
+models:
+  detector: /home/orangepi/nfs/deepx/dx-all-suite/dx-runtime/dx_app/assets/models/YOLOV11N.dxnn
+  segmentation: /home/orangepi/nfs/deepx/dx-all-suite/dx-runtime/dx_app/assets/models/DeepLabV3PlusMobilenet.dxnn
+  detector_size: [640, 640]
+  segmentation_size: [513, 513]
+  detector_layout: auto
+  segmentation_layout: auto
+  # VOC DeepLab: person=15. Cityscapes 계열 모델이면 person=11로 변경.
+  segmentation_person_class: 15
+  score_threshold: 0.35
+  nms_threshold: 0.50
+
+tracking:
+  iou_threshold: 0.25
+  max_missed: 12
+  min_hits: 2
+
+fusion:
+  # 검출 상자 안에서 semantic person mask가 차지해야 하는 최소 비율
+  min_person_mask_ratio: 0.05
+  # 최고값 한 픽셀의 노이즈 억제: 99.5 percentile. 실제 최대값은 100.
+  temperature_percentile: 99.5
+
+display:
+  scale: 4
+  alpha: 0.30
+

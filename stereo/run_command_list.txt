@@ -1,0 +1,82 @@
+
+
+v4l2-ctl -d /dev/video1 --set-ctrl=auto_exposure=1
+v4l2-ctl -d /dev/video1 --set-ctrl=exposure_time_absolute=60
+v4l2-ctl -d /dev/video1 --set-ctrl=power_line_frequency=2
+
+
+python3 xcg11860_stereo_depth_test.py \
+  --device 1 \
+  --calibration stereo_calibration.yml \
+  --num-disparities 128 \
+  --block-size 5 \
+  --display-scale 0.5
+
+
+>>
+
+
+python3 xcg11860_stereo_depth_fast.py \
+  --device 1 \
+  --calibration stereo_calibration.yml \
+  --process-scale 0.5 \
+  --num-disparities 96
+
+
+
+python3 xcg11860_stereo_depth_fast.py \
+  --device 1 \
+  --calibration stereo_calibration.yml \
+  --process-scale 0.5 \
+  --num-disparities 96 \
+  --block-size 5
+
+
+
+python3 xcg11860_stereo_depth_fast.py \
+  --device 1 \
+  --calibration stereo_calibration.yml \
+  --process-scale 0.333333 \
+  --num-disparities 64 \
+  --block-size 5
+
+
+
+python3 xcg11860_stereo_depth_fast.py \
+  --device 1 \
+  --calibration stereo_calibration.yml \
+  --process-scale 0.5 \
+  --num-disparities 96 \
+  --skip 1
+
+
+python3 xcg11860_stereo_depth_fast.py \
+  --device 1 \
+  --calibration stereo_calibration.yml \
+  --process-scale 0.333333 \
+  --num-disparities 64 \
+  --skip 1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

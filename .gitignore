@@ -1,0 +1,49 @@
+# Python / Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+venv*/
+.venv*/
+.pytest_cache/
+.mypy_cache/
+.compat_numpy/
+
+# Logs, Locks, Backups & Runtime Data
+*.log
+*.lock
+*.bak
+*.bak_*
+log/
+logs/
+backups/
+orangepi_sensor_web/data/latest.json
+orangepi_sensor_web/data/web_tunnel.json
+
+# Large Binaries, Models, Media & Archives
+*.dxnn
+*.rknn
+*.onnx
+*.pt
+*.pth
+*.npz
+*.npy
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.zip
+*.tar.gz
+*.tgz
+*.deb
+*.whl
+*.pdf
+
+# External SDKs & Cloned Repositories
+dx-all-suite/
+TmSDK/
+librealsense/
+face-detector-rknn/
+ch9344ser_linux/
+
+# Face Registration Runtime Data
+registered_faces*/

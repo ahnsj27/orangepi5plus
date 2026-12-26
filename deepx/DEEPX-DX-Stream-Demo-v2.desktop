@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DEEPX DX-Stream Demo
+Comment=Launch DEEPX DX-Stream demo selector
+Exec=bash -ic 'cd "$HOME/nfs/deepx/dx-all-suite/dx-runtime/dx_stream" && python3 ./run_demo_gui.py'
+Path=/home/ynot/nfs/deepx/dx-all-suite/dx-runtime/dx_stream
+Terminal=false
+Categories=Development;Utility;
+StartupNotify=true

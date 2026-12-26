@@ -1,0 +1,7 @@
+# FW1193-PEF cameras: one full RTSP URL or one IPv4 address per line.
+# Full URL example: rtsp://root:root@192.168.0.88/cam0_1
+# IP-only lines use --user, --password and --path from the launcher script.
+192.168.0.88
+192.168.0.89
+192.168.0.172
+192.168.0.173

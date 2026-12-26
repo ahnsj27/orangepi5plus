@@ -1,0 +1,1061 @@
+===== yolov5s_example.py =====
+import os
+import cv2
+import numpy as np
+import json
+import argparse
+from dx_engine import InferenceEngine
+from dx_engine import Configuration
+from packaging import version
+
+import torch
+import torchvision
+from ultralytics.utils import ops
+
+def sigmoid(x):
+    return 1 / (1 + np.exp(-x))
+
+def letter_box(image_src, new_shape=(512, 512), fill_color=(114, 114, 114), format=None):
+    
+    src_shape = image_src.shape[:2] # height, width
+    if isinstance(new_shape, int):
+        new_shape = (new_shape, new_shape)
+
+    r = min(new_shape[0] / src_shape[0], new_shape[1] / src_shape[1])
+
+    ratio = r, r  
+    new_unpad = int(round(src_shape[1] * r)), int(round(src_shape[0] * r))
+    dw, dh = new_shape[1] - new_unpad[0], new_shape[0] - new_unpad[1]  
+
+    dw /= 2 
+    dh /= 2
+
+    if src_shape[::-1] != new_unpad:  
+        image_src = cv2.resize(image_src, new_unpad, interpolation=cv2.INTER_LINEAR)
+    top, bottom = int(round(dh - 0.1)), int(round(dh + 0.1))
+    left, right = int(round(dw - 0.1)), int(round(dw + 0.1))
+    image_new = cv2.copyMakeBorder(image_src, top, bottom, left, right, cv2.BORDER_CONSTANT, value=fill_color)  # add border
+    if format is not None:
+        image_new = cv2.cvtColor(image_new, format)
+    
+    return image_new, ratio, (dw, dh)    
+
+
+def all_decode(outputs, layer_config, n_classes):
+    ''' slice outputs'''
+    decoded_tensor = []
+    for i, output in enumerate(outputs):
+        output = np.squeeze(output)
+        for l in range(len(layer_config[i+1]["anchor_width"])):
+            start = l*(n_classes + 5)
+            end = start + n_classes + 5
+            
+            layer = layer_config[i+1]
+            stride = layer["stride"]
+            grid_size = output.shape[2]
+            meshgrid_x = np.arange(0, grid_size)
+            meshgrid_y = np.arange(0, grid_size)
+            grid = np.stack([np.meshgrid(meshgrid_y, meshgrid_x)], axis=-1)[...,0]
+            output[start+4:end,...] = sigmoid(output[start+4:end,...])
+            cxcy = output[start+0:start+2,...]
+            wh = output[start+2:start+4,...]
+            cxcy[0,...] = (sigmoid(cxcy[0,...]) * 2 - 0.5 + grid[0]) * stride
+            cxcy[1,...] = (sigmoid(cxcy[1,...]) * 2 - 0.5 + grid[1]) * stride
+            wh[0,...] = ((sigmoid(wh[0,...]) * 2) ** 2) * layer["anchor_width"][l]
+            wh[1,...] = ((sigmoid(wh[1,...]) * 2) ** 2) * layer["anchor_height"][l]
+            decoded_tensor.append(output[start+0:end,...].reshape(n_classes + 5, -1))
+            
+    decoded_output = np.concatenate(decoded_tensor, axis=1)
+    decoded_output = decoded_output.transpose(1, 0)
+    
+    return decoded_output
+
+
+def transform_box(pt1, pt2, ratio, offset, original_shape):
+    dw, dh = offset
+    pt1[0] = (pt1[0] - dw) / ratio[0]
+    pt1[1] = (pt1[1] - dh) / ratio[1]
+    pt2[0] = (pt2[0] - dw) / ratio[0]
+    pt2[1] = (pt2[1] - dh) / ratio[1]
+
+    pt1[0] = max(0, min(pt1[0], original_shape[1]))
+    pt1[1] = max(0, min(pt1[1], original_shape[0]))
+    pt2[0] = max(0, min(pt2[0], original_shape[1]))
+    pt2[1] = max(0, min(pt2[1], original_shape[0]))
+
+    return pt1, pt2
+
+def run_example(config):
+    if version.parse(Configuration().get_version()) < version.parse("3.0.0"):
+        print("DX-RT version 3.0.0 or higher is required. Please update DX-RT to the latest version.")
+        exit()
+    
+    model_path = config["model"]["path"]
+    classes = config["output"]["classes"]
+    n_classes = len(classes)
+    score_threshold = config["model"]["param"]["score_threshold"]
+    layers = config["model"]["param"]["layer"]
+    final_output = config["model"]["param"]["final_outputs"][0]
+    input_list = []
+    
+    for source in config["input"]["sources"]:
+        if source["type"] == "image":
+            input_list.append(source["path"])
+        else:
+            raise ValueError(f"[Error] Input Type {source['type']} is not supported !!")
+    
+    ''' make inference engine (dxrt)'''
+    ie = InferenceEngine(model_path)
+    if version.parse(ie.get_model_version()) < version.parse('7'):
+        print("dxnn files format version 7 or higher is required. Please update/re-export the model.")
+        exit()
+
+    tensor_names = ie.get_output_tensor_names()
+    layer_idx = []
+    for i in range(len(layers)):
+        for j in range(len(tensor_names)):
+            if layers[i]["name"] == tensor_names[j]:
+                layer_idx.append(j)
+                break
+    if len(layer_idx) == 0:
+        raise ValueError(f"[Error] Layer {layers} is not supported !!") 
+
+    input_size = np.sqrt(ie.get_input_size() / 3)
+    count = 1
+    for input_path in input_list:
+        image_src = cv2.imread(input_path, cv2.IMREAD_COLOR)
+        image_input, ratio, offset = letter_box(image_src, new_shape=(int(input_size), int(input_size)), fill_color=(114, 114, 114), format=cv2.COLOR_BGR2RGB)
+        
+        ''' detect image (1) run dxrt inference engine, (2) post processing'''
+        ie_output = ie.run([image_input])
+        print("dxrt inference Done! ")
+        decoded_tensor = []
+        if not final_output in ie.get_output_tensor_names():
+            ie_output = [ie_output[i] for i in layer_idx]
+            decoded_tensor = all_decode(ie_output, layers, n_classes)
+        else:
+            decoded_tensor = ie_output[layer_idx[0]]
+
+        print("decoding output Done! ")
+
+        ''' post Processing '''
+        x = np.squeeze(decoded_tensor)
+        x = x[x[..., 4]>score_threshold]
+        box = ops.xywh2xyxy(x[..., :4])
+        x[:,5:] *= x[:,4:5]
+        conf = np.max(x[..., 5:], axis=-1, keepdims=True)
+        j = np.argmax(x[..., 5:], axis=-1, keepdims=True)
+        mask = conf.flatten() > score_threshold
+        filtered = np.concatenate((box, conf, j.astype(np.float32)), axis=1)[mask]
+        sorted_indices = np.argsort(-filtered[:, 4])
+        x = filtered[sorted_indices]
+        x = torch.Tensor(x)
+        x = x[torchvision.ops.nms(x[:,:4], x[:, 4], score_threshold)]
+        
+        ''' save result and print detected info '''
+        print("[Result] Detected {} Boxes.".format(len(x)))
+        # image = cv2.cvtColor(image_input, cv2.COLOR_RGB2BGR)
+        colors = np.random.randint(0, 256, [n_classes, 3], np.uint8).tolist()
+        for idx, r in enumerate(x.numpy()):
+            pt1, pt2, conf, label = r[0:2].astype(int), r[2:4].astype(int), r[4], r[5].astype(int)
+            pt1, pt2 = transform_box(pt1, pt2, ratio, offset, image_src.shape)
+            print("[{}] conf, classID, x1, y1, x2, y2, : {:.4f}, {}({}), {}, {}, {}, {}"
+                  .format(idx, conf, classes[label], label, pt1[0], pt1[1], pt2[0], pt2[1]))
+            image_src = cv2.rectangle(image_src, pt1, pt2, colors[label], 2)
+        cv2.imwrite(f"yolov5s_{count}.jpg", image_src)
+        print(f"save file : yolov5s_{count}.jpg ")
+        count += 1
+    
+
+if __name__ == "__main__":
+    
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--config', default='./example/run_detector/yolov5s3_example.json', type=str, help='yolo object detection json config path')
+    args = parser.parse_args()
+
+    if not os.path.exists(args.config):
+        parser.print_help()
+        exit()
+    
+    with open(args.config, "r") as f:
+        json_config = json.load(f)
+        
+    run_example(json_config)
+
+===== yolo_async.py =====
+import os
+import cv2
+import numpy as np
+import json
+import argparse
+from dx_engine import InferenceEngine
+from dx_engine import Configuration
+from packaging import version
+
+import torch
+import torchvision
+from ultralytics.utils import ops
+
+import threading
+import queue
+import time 
+import copy
+
+q = queue.Queue()   # queue of the inference jobs (just runAsync and callback function)
+callback_lock = threading.Lock()   # for inference copy lock
+
+callback_cnt = 0
+g_shutdown = False
+
+def sigmoid(x):
+    return 1 / (1 + np.exp(-x))
+
+def letter_box(image_src, new_shape=(512, 512), fill_color=(114, 114, 114), format=None):
+    
+    src_shape = image_src.shape[:2] # height, width
+    if isinstance(new_shape, int):
+        new_shape = (new_shape, new_shape)
+
+    r = min(new_shape[0] / src_shape[0], new_shape[1] / src_shape[1])
+
+    ratio = r, r  
+    new_unpad = int(round(src_shape[1] * r)), int(round(src_shape[0] * r))
+    dw, dh = new_shape[1] - new_unpad[0], new_shape[0] - new_unpad[1]  
+
+    dw /= 2 
+    dh /= 2
+
+    if src_shape[::-1] != new_unpad:  
+        image_src = cv2.resize(image_src, new_unpad, interpolation=cv2.INTER_LINEAR)
+    top, bottom = int(round(dh - 0.1)), int(round(dh + 0.1))
+    left, right = int(round(dw - 0.1)), int(round(dw + 0.1))
+    image_new = cv2.copyMakeBorder(image_src, top, bottom, left, right, cv2.BORDER_CONSTANT, value=fill_color)  # add border
+    if format is not None:
+        image_new = cv2.cvtColor(image_new, format)
+    
+    return image_new, ratio, (dw, dh)    
+
+
+def intersection_filter(x:torch.Tensor):
+    for i in range(x.shape[0] - 1):
+        for j in range(x.shape[0] - 1):
+            a = x[i]
+            b = x[j+1]
+            if a[5] != b[5]:
+                continue
+            x1_inter = max(a[0], b[0])
+            y1_inter = max(a[1], b[1])
+            x2_inter = min(a[2], b[2])
+            y2_inter = min(a[3], b[3])
+            if b[0] == x1_inter and b[1] == y1_inter and b[2] == x2_inter and b[3] == y2_inter:
+                if a[4] > b[4]:
+                    x[j+1][4] = 0
+                elif a[4] < b[4]:
+                    x[i][4] = 0
+    return x
+
+
+def all_decode(outputs, layer_config, n_classes):
+    ''' slice outputs'''
+    decoded_tensor = []
+    
+    for i, output in enumerate(outputs):
+        output = np.squeeze(output)
+        for l in range(len(layer_config[i+1]["anchor_width"])):
+            start = l*(n_classes + 5)
+            end = start + n_classes + 5
+            
+            layer = layer_config[i+1]
+            stride = layer["stride"]
+            grid_size = output.shape[2]
+            meshgrid_x = np.arange(0, grid_size)
+            meshgrid_y = np.arange(0, grid_size)
+            grid = np.stack([np.meshgrid(meshgrid_y, meshgrid_x)], axis=-1)[...,0]
+            output[start+4:end,...] = sigmoid(output[start+4:end,...])
+            cxcy = output[start+0:start+2,...]
+            wh = output[start+2:start+4,...]
+            cxcy[0,...] = (sigmoid(cxcy[0,...]) * 2 - 0.5 + grid[0]) * stride
+            cxcy[1,...] = (sigmoid(cxcy[1,...]) * 2 - 0.5 + grid[1]) * stride
+            wh[0,...] = ((sigmoid(wh[0,...]) * 2) ** 2) * layer["anchor_width"][l]
+            wh[1,...] = ((sigmoid(wh[1,...]) * 2) ** 2) * layer["anchor_height"][l]
+            decoded_tensor.append(output[start+0:end,...].reshape(n_classes + 5, -1))
+            
+    decoded_output = np.concatenate(decoded_tensor, axis=1).transpose(1, 0)
+    
+    return decoded_output
+
+
+class YoloConfig:
+    def __init__(self, model_path, classes, score_threshold, iou_threshold, layers, input_size, output_type, decode_type):
+        self.model_path = model_path
+        self.classes = classes
+        self.score_threshold = score_threshold
+        self.iou_threshold = iou_threshold
+        self.layers = layers
+        self.input_size = (input_size, input_size)
+        self.output_type = output_type
+        self.decode_type = decode_type
+        self.colors = np.random.randint(0, 256, [len(self.classes), 3], np.uint8).tolist()
+
+
+class AsyncYolo:
+    def __init__(self, ie:InferenceEngine, yolo_config:YoloConfig, classes, score_threshold, iou_threshold, layers):
+        self.ie = ie
+        self.config = yolo_config
+        self.classes = classes
+        self.score_threshold = score_threshold
+        self.iou_threshold = iou_threshold
+        self.layers = layers
+        input_resolution = np.sqrt(self.ie.get_input_size() / 3)
+        self.input_size = (input_resolution, input_resolution)
+        self.videomode = False
+        self.result_output = queue.Queue()
+        self.ie.register_callback(self.pp_callback)
+        self.ratio = None
+        self.offset = None
+            
+    def run(self, image):
+        self.image = copy.deepcopy(image)
+        self.input_image, self.ratio, self.offset = letter_box(self.image, self.config.input_size, fill_color=(114, 114, 114), format=cv2.COLOR_BGR2RGB)
+        self.req = self.ie.run_async([self.input_image], self)
+        q.put(self.req)
+        return self.req
+    
+    def set_videomode(self, video_mode:bool):
+        self.videomode = video_mode
+    
+    def deepcopy(self, outputs):
+        self.result_output = copy.deepcopy(outputs)
+    
+    @staticmethod
+    def pp_callback(ie_outputs, user_args):
+        with callback_lock:
+            value:AsyncYolo = user_args
+            value.result_output.put(ie_outputs)
+            q.put(value.req)
+        
+class PostProcessingRun:
+    def __init__(self, config:YoloConfig, layer_idx):
+        self.video_mode = False
+        self.config = config
+        self.inputsize_w = int(self.config.input_size[0])
+        self.inputsize_h = int(self.config.input_size[1])
+        self._queue = queue.Queue()
+        self.layer_idx = layer_idx
+
+    def run(self, result_output):
+        self.result_bbox = self.postprocessing(result_output)
+        self._queue.put(self.result_bbox)
+    
+    def postprocessing(self, outputs):
+        if len(outputs) == 3:
+            if self.config.decode_type in ["yolov8", "yolov9"]:
+                raise ValueError(
+                    f"Decode type '{self.config.decode_type}' requires USE_ORT=ON. "
+                    "Please enable ONNX Runtime support to use this decode type."
+                )
+            outputs = [outputs[i] for i in self.layer_idx]
+            decoded_tensor = all_decode(outputs, self.config.layers, len(self.config.classes))
+        elif len(outputs) == 1 or len(outputs) == 4:
+            decoded_tensor = outputs[0]
+        else:
+            raise ValueError(f"[Error] Output Size {len(outputs)} is not supported !!")
+        
+        ''' post Processing '''
+        x = np.squeeze(decoded_tensor)
+        if self.config.decode_type in ["yolov8", "yolov9"]:
+            x = x.T
+            box = ops.xywh2xyxy(x[..., :4])
+            conf = np.max(x[..., 4:], axis=-1, keepdims=True)
+            j = np.argmax(x[..., 4:], axis=-1, keepdims=True)
+        else:
+            x = x[x[...,4] > self.config.score_threshold]
+            box = ops.xywh2xyxy(x[..., :4])
+            x[:,5:] *= x[:,4:5]
+            conf = np.max(x[..., 5:], axis=-1, keepdims=True)
+            j = np.argmax(x[..., 5:], axis=-1, keepdims=True)
+            
+        mask = conf.flatten() > self.config.score_threshold
+        filtered = np.concatenate((box, conf, j.astype(np.float32)), axis=1)[mask]
+        sorted_indices = np.argsort(-filtered[:, 4])
+        x = filtered[sorted_indices]
+        x = torch.Tensor(x)
+        x = x[torchvision.ops.nms(x[:,:4], x[:, 4], json_config["model"]["param"]["iou_threshold"])]
+        print("[Result] Detected {} Boxes.".format(len(x)))
+        return x
+        
+    def save_result(self, image, ratio, offset):
+        global callback_cnt
+        for idx, r in enumerate(self._queue.get().numpy()):
+            pt1, pt2, conf, label = r[0:2].astype(int), r[2:4].astype(int), r[4], r[5].astype(int)
+            pt1, pt2 = self.transform_box(pt1, pt2, ratio, offset, image.shape)
+            if not self.video_mode:
+                print("[{}] conf, classID, x1, y1, x2, y2, : {:.4f}, {}({}), {}, {}, {}, {}"
+                      .format(idx, conf, self.config.classes[label], label, pt1[0], pt1[1], pt2[0], pt2[1]))
+            image = cv2.rectangle(image, pt1, pt2, self.config.colors[label], 2)
+        
+        cv2.imwrite(str(callback_cnt)+ "-result.jpg", image)
+        print(f"save result image : {str(callback_cnt)+ '-result.jpg'}")
+        callback_cnt += 1
+
+    def transform_box(self, pt1, pt2, ratio, offset, original_shape):
+        dw, dh = offset
+        pt1[0] = (pt1[0] - dw) / ratio[0]
+        pt1[1] = (pt1[1] - dh) / ratio[1]
+        pt2[0] = (pt2[0] - dw) / ratio[0]
+        pt2[1] = (pt2[1] - dh) / ratio[1]
+
+        pt1[0] = max(0, min(pt1[0], original_shape[1]))
+        pt1[1] = max(0, min(pt1[1], original_shape[0]))
+        pt2[0] = max(0, min(pt2[0], original_shape[1]))
+        pt2[1] = max(0, min(pt2[1], original_shape[0]))
+
+        return pt1, pt2
+    
+    def get_result_frame(self, input_image, ratio, offset):
+        image = input_image
+        image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
+        for idx, r in enumerate(self._queue.get().numpy()):
+            pt1, pt2, conf, label = r[0:2].astype(int), r[2:4].astype(int), r[4], r[5].astype(int)
+            pt1, pt2 = self.transform_box(pt1, pt2, ratio, offset, image.shape)
+            image = cv2.rectangle(image, pt1, pt2, self.config.colors[label], 2)
+        self._queue.task_done()
+        return image
+        
+
+def run_example(config):
+    global g_shutdown
+
+    if version.parse(Configuration().get_version()) < version.parse("3.0.0"):
+        print("DX-RT version 3.0.0 or higher is required. Please update DX-RT to the latest version.")
+        exit()
+
+    model_path = config["model"]["path"]
+    classes = config["output"]["classes"]
+    score_threshold = config["model"]["param"]["score_threshold"]
+    iou_threshold = config["model"]["param"]["iou_threshold"]
+    layers = config["model"]["param"]["layer"]
+    decode_type = config["model"]["param"]["decoding_method"]
+    input_list = []
+    video_mode = False
+    
+    for source in config["input"]["sources"]:
+        if source["type"] == "image":
+            input_list.append(source["path"])
+        if source["type"] == "video" or source["type"] == "camera":
+            input_list = [source["path"]]
+            video_mode = True
+    
+    ''' make inference engine (dxrt)'''
+    ie = InferenceEngine(model_path)
+    if version.parse(ie.get_model_version()) < version.parse('7'):
+        print("dxnn files format version 7 or higher is required. Please update/re-export the model.")
+        exit()
+    
+    tensor_names = ie.get_output_tensor_names()
+    layer_idx = []
+    for i in range(len(layers)):
+        for j in range(len(tensor_names)):
+            if layers[i]["name"] == tensor_names[j]:
+                layer_idx.append(j)
+                break
+    if len(layer_idx) == 0:
+        raise ValueError(f"[Error] Layer {layers} is not supported !!") 
+    
+    yolo_config = YoloConfig(model_path, classes, score_threshold, iou_threshold, layers, np.sqrt(ie.get_input_size() / 3), ie.get_output_tensors_info()[0]['dtype'], decode_type)
+    
+    async_thread = AsyncYolo(ie, yolo_config, classes, score_threshold, iou_threshold, layers)
+    
+    pp_thread = PostProcessingRun(yolo_config, layer_idx)
+    
+    if video_mode == True:
+        async_thread.set_videomode(True)
+        cap = cv2.VideoCapture()
+        cap.open(input_list[0])
+        cap.set(cv2.CAP_PROP_FPS, 30)
+        print("video frames length : ", cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        
+        while not g_shutdown:
+            start_time = time.time()
+            ret, image = cap.read()
+            if not ret: 
+                if cap.get(cv2.CAP_PROP_POS_FRAMES) == cap.get(cv2.CAP_PROP_FRAME_COUNT):
+                    print("End of Frames")
+                    break
+                print("Fail to read frame")
+            
+            req = async_thread.run(image)
+            if q.qsize() > 0:
+                pp_thread.run(async_thread.result_output.get())
+                q.get()
+                q.task_done()
+                async_thread.result_output.task_done()
+            
+            if pp_thread._queue.qsize() > 0 :
+                result_frame = pp_thread.get_result_frame(async_thread.input_image, async_thread.ratio, async_thread.offset)
+                cv2.imshow("test", result_frame)
+                end_time = time.time()
+                total_time = (end_time - start_time) * 1000.0
+                wait_time = 0 if 30 - total_time < 0 else 30 - int(total_time)
+                if cv2.waitKey(wait_time + 1) == ord('q'):
+                    g_shutdown = True
+                    continue
+        
+        if not q.empty() or not pp_thread._queue.empty():
+            while q.qsize() > 0:
+
+===== yolo_pybind_example.py =====
+import os, cv2, json, time, argparse, queue, threading, sys
+import numpy as np
+from packaging import version
+from dx_engine import InferenceEngine, Configuration
+from dx_postprocess import YoloPostProcess
+
+
+def draw_detections(frame_v, pp_output, colors):
+    for i in range(pp_output.shape[0]):
+        pt1 = pp_output[i, :2].astype(int)
+        pt2 = pp_output[i, 2:4].astype(int)
+        class_id = int(pp_output[i, 5]) if pp_output.shape[1] >= 6 else 0
+        cv2.rectangle(frame_v, pt1, pt2, colors[class_id % len(colors)], 2)
+        if pp_output.shape[1] > 6:
+            kpts = pp_output[i, 6:]
+            kpts_reshape = kpts.reshape(-1, 3)
+            for k in range(kpts_reshape.shape[0]):
+                kpt = kpts_reshape[k, :2].astype(int)
+                cv2.circle(frame_v, kpt, 1, (0, 0, 255), -1)
+    return frame_v
+
+
+class UserArgs:
+    def __init__(self, frame, ratio, pad, target_output_tensor_idx, output_queue:queue.Queue):
+        self.frame = frame
+        self.ratio = ratio
+        self.pad = pad
+        self.target_output_tensor_idx = target_output_tensor_idx
+        self.output_queue = output_queue
+
+
+def post_process_worker(ypp:YoloPostProcess, output_queue:queue.Queue, pp_output_queue:queue.Queue):
+    while True:
+        item = output_queue.get()
+        try:
+            if item is None:
+                # sentinel for shutdown
+                break
+            frame, ie_outputs, ratio, pad = item
+            pp_output = ypp.Run(ie_outputs, ratio, pad)
+            pp_output_queue.put((frame, pp_output))
+        finally:
+            output_queue.task_done()
+
+
+def wait_worker(ie:InferenceEngine, req_id_queue:queue.Queue, output_queue:queue.Queue):
+    while True:
+        item = req_id_queue.get()
+        try:
+            if item is None:
+                break
+            req_id, frame, ratio, pad, target_idx = item
+            ie_output = ie.wait(req_id)
+            if target_idx is not None:
+                ie_output = [ie_output[target_idx]]
+            output_queue.put((frame, ie_output, ratio, pad))
+        finally:
+            req_id_queue.task_done()
+
+
+def letter_box(image_src, new_shape=(512, 512), fill_color=(114, 114, 114), format=None):
+    src_shape = image_src.shape[:2] # height, width
+    if isinstance(new_shape, int):
+        new_shape = (new_shape, new_shape)
+
+    r = min(new_shape[0] / src_shape[0], new_shape[1] / src_shape[1])
+
+    ratio = r, r  
+    new_unpad = int(round(src_shape[1] * r)), int(round(src_shape[0] * r))
+    dw, dh = new_shape[1] - new_unpad[0], new_shape[0] - new_unpad[1]  
+
+    dw /= 2 
+    dh /= 2
+
+    if src_shape[::-1] != new_unpad:  
+        image_src = cv2.resize(image_src, new_unpad, interpolation=cv2.INTER_LINEAR)
+    top, bottom = int(round(dh - 0.1)), int(round(dh + 0.1))
+    left, right = int(round(dw - 0.1)), int(round(dw + 0.1))
+    image_new = cv2.copyMakeBorder(image_src, top, bottom, left, right, cv2.BORDER_CONSTANT, value=fill_color)  # add border
+    if format is not None:
+        image_new = cv2.cvtColor(image_new, format)
+    
+    return image_new, ratio, (dw, dh)
+
+
+def run_example(args):
+
+    config = Configuration()
+    if version.parse(config.get_version()) < version.parse('3.0.0'):
+        print("DX-RT version 3.0.0 or higher is required. Please update DX-RT to the latest version.")
+        exit()
+    
+    # Load json config
+    with open(args.config_path, "r") as f:
+        json_config = json.load(f)
+    
+    # Check Input Size
+    input_size = json_config['model']["param"]['input_size']
+    
+    # Initialize InferenceEngine
+    ie = InferenceEngine(json_config["model"]["path"])
+
+    if version.parse(ie.get_model_version()) < version.parse('7'):
+        print("DXNN file format version 7 or higher is required. Please update/re-export the model.")
+        exit()
+
+    output_tensors_info = ie.get_output_tensors_info()
+    target_output_tensor_idx = None
+    if 'target_output_tensor_name' in json_config:
+        for i, tensor_info in enumerate(output_tensors_info):
+            if tensor_info['name'] == json_config['target_output_tensor_name']:
+                target_output_tensor_idx = i
+                break
+    
+    if target_output_tensor_idx is None:
+        layer_info = json_config['model']['param']['layer']
+        # Reorder layers to follow output tensors' name order
+        output_name_order = [ti.get('name') for ti in output_tensors_info if 'name' in ti]
+        name_to_layer = {layer.get('name'): layer for layer in layer_info if 'name' in layer}
+        # Validate that all output tensor names exist in layer_info
+        missing = [name for name in output_name_order if name not in name_to_layer]
+        if missing:
+            print(f"[Error] Output tensor name(s) not found in model.param.layer: {missing}. Please update the 'name' fields in model.param.layer to match the output tensor names.")
+            sys.exit(1)
+        reordered_layers = [name_to_layer[name] for name in output_name_order if name in name_to_layer]
+        json_config['model']['param']['layer'] = reordered_layers
+    
+    # Initialize Post-Processor
+    ypp = YoloPostProcess(json_config)
+
+    # Queues for pipeline
+    req_id_queue = queue.Queue()
+    output_queue = queue.Queue()
+    pp_output_queue = queue.Queue()
+
+    # Worker threads
+    pp_thread = threading.Thread(target=post_process_worker, args=(ypp, output_queue, pp_output_queue), daemon=True)
+    pp_thread.start()
+    wait_thread = threading.Thread(target=wait_worker, args=(ie, req_id_queue, output_queue), daemon=True)
+    wait_thread.start()
+
+    # Visualization color map (main thread only)
+    colors = np.random.randint(0, 256, [80, 3], np.uint8).tolist()
+    
+    # Initialize VideoCapture
+    cap = cv2.VideoCapture(args.video_path)
+    
+    # Process video frames
+    frame_idx = 0
+    start = time.time()
+    stop = False
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        frame_idx += 1
+
+        # PreProcessing
+        input_tensor, ratio, pad = letter_box(frame, (input_size, input_size), fill_color=(114, 114, 114), format=cv2.COLOR_BGR2RGB)
+        
+        if args.run_async: 
+            req_id = ie.run_async([input_tensor])
+            # pass a copy of frame to decouple lifetime
+            req_id_queue.put((req_id, frame.copy(), ratio, pad, target_output_tensor_idx))
+        else:
+            # Synchronous: enqueue directly
+            ie_output = ie.run([input_tensor])
+            if target_output_tensor_idx is not None:
+                ie_output = [ie_output[target_output_tensor_idx]]
+            output_queue.put((frame.copy(), ie_output, ratio, pad))
+
+        # Consume available post-processed outputs and visualize
+        try:
+            while True:
+                frame_v, pp_output = pp_output_queue.get_nowait()
+                if args.visualize:
+                    frame_v = draw_detections(frame_v, pp_output, colors)
+                    cv2.imshow('result', frame_v)
+                    if cv2.waitKey(1) == ord('q'):
+                        stop = True
+                pp_output_queue.task_done()
+        except queue.Empty:
+            pass
+
+        if stop:
+            break
+
+    # Ensure async waits complete
+    if args.run_async:
+        try:
+            req_id_queue.join()
+        except Exception:
+            pass
+
+    # Ensure all queued outputs are processed by worker
+    try:
+        output_queue.join()
+    except Exception:
+        pass
+
+    # Flush and visualize any remaining post-processed outputs
+    try:
+        while True:
+            frame_v, pp_output = pp_output_queue.get_nowait()
+            if args.visualize:
+                frame_v = draw_detections(frame_v, pp_output, colors)
+                cv2.imshow('result', frame_v)
+                cv2.waitKey(1)
+            pp_output_queue.task_done()
+    except queue.Empty:
+        pass
+
+    # Stop worker threads
+    req_id_queue.put(None)
+    output_queue.put(None)
+    wait_thread.join(timeout=2.0)
+    pp_thread.join(timeout=2.0)
+
+    cv2.destroyAllWindows()
+
+    end = time.time()
+    print("FPS : ", frame_idx / (end - start))
+    
+if __name__ == "__main__":
+    
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--config_path', default='./example/run_detector/yolov7_example.json', type=str, help='yolo object detection json config path')
+    parser.add_argument('--video_path', required=True, type=str, help='input video path')
+    parser.add_argument('--visualize', action='store_true', dest='visualize', help='visualize post-process results')
+    parser.add_argument('--run_async', action='store_true', dest='run_async', help='run the inference engine asynchronously')
+    args = parser.parse_args()
+
+    if not os.path.exists(args.config_path):
+        parser.print_help()
+        exit()
+        
+    run_example(args)
+===== inference_engine.py =====
+#
+# Copyright (C) 2018- DEEPX Ltd.
+# All rights reserved.
+#
+# This software is the property of DEEPX and is provided exclusively to customers 
+# who are supplied with DEEPX NPU (Neural Processing Unit). 
+# Unauthorized sharing or usage is strictly prohibited by law.
+#
+
+from typing import List, Union, Any, Optional, Dict, Callable
+import warnings
+import numpy as np
+
+try:
+    import dx_engine.capi._pydxrt as C
+except ImportError:
+    raise ImportError(
+        "Failed to import the C++ extension `_pydxrt`. "
+        "Ensure it's compiled and in the Python path."
+    ) from None
+
+from dx_engine.dtype import NumpyDataTypeMapper 
+from dx_engine.utils import ensure_contiguous
+from dx_engine.inference_option import InferenceOption
+
+class InferenceEngine:
+    """
+    DXRT Inference Engine Python wrapper.
+
+    This class provides an interface to load a compiled model and perform
+    inference tasks, either synchronously or asynchronously.
+    It supports both single and batch inference.
+    """
+    def __init__(
+        self,
+        model_path: str,
+        inference_option: Optional[InferenceOption] = None
+    ) -> None:
+        """
+        Initializes the InferenceEngine.
+
+        Args:
+            model_path: Path to the compiled model file (e.g., *.dxnn).
+            inference_option (Optional): Configuration options for inference.
+                                         If None, a default InferenceOption instance is created.
+        """
+        if not isinstance(model_path, str):
+            raise TypeError("model_path must be a string.")
+
+        current_option_instance: InferenceOption
+        if inference_option is None:
+            current_option_instance = InferenceOption() # Create a default Python InferenceOption
+        else:
+            if not isinstance(inference_option, InferenceOption):
+                raise TypeError("inference_option must be an instance of dx_engine.InferenceOption or None.")
+            current_option_instance = inference_option
+        
+        # If this build does not support ORT, force-disable it to avoid runtime exceptions
+        try:
+            if hasattr(C, 'is_ort_supported') and not C.is_ort_supported():
+                if current_option_instance.use_ort:
+                    warnings.warn(
+                        "USE_ORT is disabled in this build. Forcing InferenceOption.use_ort to False.",
+                        RuntimeWarning,
+                    )
+                    current_option_instance.use_ort = False
+        except Exception:
+            # If capability check is unavailable, proceed; C++ side will still guard.
+            pass
+        
+        try:
+            self.engine = C.InferenceEngine(model_path, current_option_instance.instance)
+        except Exception as e:
+            # Re-raise with more context
+            raise RuntimeError(f"Failed to create InferenceEngine for model '{model_path}': {str(e)}") from e
+
+        self._input_tensor_info_cache: Optional[List[Dict[str, Any]]] = None
+        self._output_tensor_info_cache: Optional[List[Dict[str, Any]]] = None
+
+    def _analyze_input_format(self, input_data: Any) -> Dict[str, Any]:
+        """
+        Analyzes input data format and determines processing method.
+        
+        Args:
+            input_data: User input data
+            
+        Returns:
+            Dict containing:
+                - format_type: 'single_ndarray', 'list_ndarray', 'list_list_ndarray'
+                - is_batch: Boolean indicating if this is batch processing
+                - batch_size: Number of samples (None for single)
+                - processed_inputs: Standardized input format for C++ binding
+        """
+        # 1. Single np.ndarray input
+        if isinstance(input_data, np.ndarray):
+            # Check for auto-split for multi-input models
+            if self._should_auto_split_input(input_data):
+                split_tensors = self._split_input_buffer(input_data)
+                return {
+                    'format_type': 'single_ndarray',
+                    'is_batch': False,
+                    'batch_size': None,
+                    'processed_inputs': split_tensors,
+                    'auto_split': True
+                }
+            
+            return {
+                'format_type': 'single_ndarray',
+                'is_batch': False,
+                'batch_size': None,
+                'processed_inputs': [input_data],  # Convert to list for consistency
+                'auto_split': False
+            }
+        
+        # 2. Error if input is not a list
+        if not isinstance(input_data, list):
+            raise TypeError("Input data must be np.ndarray, List[np.ndarray], or List[List[np.ndarray]].")
+        
+        if not input_data:
+            raise ValueError("Input data list cannot be empty.")
+        
+        # 3. List[List[np.ndarray]] - explicit batch format
+        if isinstance(input_data[0], list):
+            # Verify all items are lists
+            if not all(isinstance(item, list) for item in input_data):
+                raise TypeError("All items must be lists for List[List[np.ndarray]] format.")
+            
+            # Validate each batch item
+            for i, batch_item in enumerate(input_data):
+                if not all(isinstance(tensor, np.ndarray) for tensor in batch_item):
+                    raise TypeError(f"All tensors in batch item {i} must be np.ndarray.")
+                
+                if not batch_item:
+                    raise ValueError(f"Batch item {i} cannot be empty.")
+                
+                # For multi-input models, validate tensor count per batch item
+                if self.is_multi_input_model():
+                    expected_count = self.get_input_tensor_count()
+                    if len(batch_item) == expected_count:
+                        pass  # exact match OK
+                    elif len(batch_item) == 1 and isinstance(batch_item[0], np.ndarray) and self._should_auto_split_input(batch_item[0]):
+                        # single concatenated buffer for multi-input sample -> allowed
+                        pass
+                    else:
+                        tensor_names = self.get_input_tensor_names()
+                        raise ValueError(f"Multi-input model requires {expected_count} input tensors {tensor_names} per sample, "
+                                         f"but batch item {i} has {len(batch_item)} inputs.")
+                elif len(batch_item) != 1:
+                    # For single-input models, each batch item should have exactly 1 tensor
+                    raise ValueError(f"Single-input model requires 1 tensor per batch item, "
+                                   f"but batch item {i} has {len(batch_item)} tensors.")
+            
+            return {
+                'format_type': 'list_list_ndarray',
+                'is_batch': True,
+                'batch_size': len(input_data),
+                'processed_inputs': input_data,
+                'auto_split': False
+            }
+        
+        # 4. List[np.ndarray] - most complex case
+        if not all(isinstance(tensor, np.ndarray) for tensor in input_data):
+            raise TypeError("All items in List[np.ndarray] must be np.ndarray.")
+        
+        input_count = len(input_data)
+        
+        # Check for auto-split for multi-input models
+        if self._should_auto_split_input(input_data[0]):
+            split_tensors = self._split_input_buffer(input_data[0])
+            return {
+                'format_type': 'list_ndarray',
+                'is_batch': False,
+                'batch_size': None,
+                'processed_inputs': split_tensors,
+                'auto_split': True
+            }
+        
+        if self.is_multi_input_model():
+            expected_count = self.get_input_tensor_count()
+            
+            if input_count == expected_count:
+                # Exact match: Multi-input single inference (most intuitive)
+                return {
+                    'format_type': 'list_ndarray',
+                    'is_batch': False,
+                    'batch_size': None,
+                    'processed_inputs': input_data,
+                    'auto_split': False
+                }
+            elif input_count % expected_count == 0:
+                # Multiple relationship: Multi-input batch inference
+                batch_size = input_count // expected_count
+                # Reconstruct as batch format
+                grouped_inputs = []
+                for i in range(batch_size):
+                    start_idx = i * expected_count
+                    end_idx = start_idx + expected_count
+                    batch_item = input_data[start_idx:end_idx]
+                    grouped_inputs.append(batch_item)
+                
+                return {
+                    'format_type': 'list_ndarray',
+                    'is_batch': True,
+                    'batch_size': batch_size,
+                    'processed_inputs': grouped_inputs,
+                    'auto_split': False
+                }
+            else:
+                # Invalid count -> Try special case: list[np.ndarray] where each ndarray is concatenated inputs per sample
+                if all(isinstance(t, np.ndarray) and self._should_auto_split_input(t) for t in input_data):
+                    batch_size = input_count
+                    # Wrap each tensor into a list so downstream code treats as multi-input sample
+                    grouped_inputs = [[t] for t in input_data]
+                    return {
+                        'format_type': 'list_ndarray',
+                        'is_batch': True,
+                        'batch_size': batch_size,
+                        'processed_inputs': grouped_inputs,
+                        'auto_split': True  # auto-split will happen per sample inside C++
+                    }
+
+                # If not special case, raise error
+                tensor_names = self.get_input_tensor_names()
+                raise ValueError(f"Multi-input model requires {expected_count} input tensors {tensor_names} per sample. "
+                               f"Got {input_count} inputs, which is not a valid multiple.")
+        else:
+            # Single-input model: List[np.ndarray] is either single inference or batch
+            if input_count == 1:
+                # Single inference request
+                return {
+                    'format_type': 'list_ndarray', 
+                    'is_batch': False,
+                    'batch_size': None,
+                    'processed_inputs': input_data,
+                    'auto_split': False
+                }
+            else:
+                # Batch inference request
+                batch_inputs = [[tensor] for tensor in input_data]
+                return {
+                    'format_type': 'list_ndarray',
+                    'is_batch': True, 
+                    'batch_size': input_count,
+                    'processed_inputs': batch_inputs,
+                    'auto_split': False
+                }
+
+    def _prepare_output_buffers(self, output_buffers: Any, analysis_result: Dict[str, Any]) -> Any:
+        """
+        Prepares output buffers according to the analysis result.
+        
+        Args:
+            output_buffers: User-provided output buffers
+            analysis_result: Result from _analyze_input_format
+            
+        Returns:
+            Processed output buffers for C++ binding
+        """
+        # If no output buffers provided, return None to maintain existing behavior
+        if output_buffers is None:
+            return None
+        
+        is_batch = analysis_result['is_batch']
+        batch_size = analysis_result['batch_size']
+        
+        if is_batch:
+            if analysis_result['format_type'] == 'list_list_ndarray':
+                if not (isinstance(output_buffers, list) and
+                        len(output_buffers) > 0 and
+                        isinstance(output_buffers[0], list) and
+                        all(isinstance(t, np.ndarray) for t_list in output_buffers for t in t_list)):
+                    raise TypeError("For batch inference with List[List[np.ndarray]] input, "
+                                  "output_buffers must be List[List[np.ndarray]].")
+                
+                if len(output_buffers) != batch_size:
+                    raise ValueError(f"Output buffer batch size ({len(output_buffers)}) must match "
+                                   f"input batch size ({batch_size}).")
+                
+                # Validate each batch item's output buffers
+                expected_output_count = self.get_output_tensor_count()
+                processed_batch_outputs = []
+                
+                for batch_idx, batch_output_buffers in enumerate(output_buffers):
+                    if len(batch_output_buffers) == expected_output_count:
+                        # Each buffer corresponds to one output tensor - validate individually
+                        for tensor_idx, buffer in enumerate(batch_output_buffers):
+                            self._validate_output_buffer_size(buffer, tensor_index=tensor_idx)
+                        processed_batch_outputs.append(batch_output_buffers)
+                    elif len(batch_output_buffers) == 1 and self._should_auto_split_output(batch_output_buffers[0]):
+                        # Single concatenated buffer for multi-output model - auto-split
+                        self._validate_output_buffer_size(batch_output_buffers[0])
+                        split_buffers = self._split_output_buffer(batch_output_buffers[0])
+                        processed_batch_outputs.append(split_buffers)
+                    else:
+                        raise ValueError(f"Batch item {batch_idx} has {len(batch_output_buffers)} output buffers. "
+                                       f"Expected either {expected_output_count} individual buffers or "
+                                       f"1 concatenated buffer that matches total output size.")
+                
+                return processed_batch_outputs
+            else:
+
+===== dx_engine init =====
+#
+# Copyright (C) 2018- DEEPX Ltd.
+# All rights reserved.
+#
+# This software is the property of DEEPX and is provided exclusively to customers 
+# who are supplied with DEEPX NPU (Neural Processing Unit). 
+# Unauthorized sharing or usage is strictly prohibited by law.
+#
+
+from dx_engine.inference_engine import InferenceEngine
+from dx_engine.inference_option import InferenceOption
+from dx_engine.configuration import Configuration
+from dx_engine.device_status import DeviceStatus

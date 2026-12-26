@@ -1,0 +1,44 @@
+# Orange Pi 5 Plus + TMC160BB + DX-M1
+
+열화상 프레임에서 YOLO 사람 검출, IoU 기반 multi-tracking, DeepLab semantic person mask를 수행하고 각 ID의 **사람 mask 내부 최고 온도**를 표시한다.
+
+## 설치
+
+```bash
+cd ~/nfs/deepx/dx-all-suite
+git clone https://github.com/ThermoEye/TmSDK /opt/TmSDK   # 또는 원하는 위치
+python3 -m venv .venv-thermo --system-site-packages
+source .venv-thermo/bin/activate
+pip install -r thermo_dx_m1/requirements.txt
+```
+
+TmSDK의 Linux native library와 Python `TmCore`, DXRT의 `dx_engine`이 먼저 설치되어 있어야 한다. `config.yaml`에서 `tm_sdk_python`과 두 `.dxnn` 경로를 실제 경로로 바꾼다.
+
+```bash
+python3 thermo_dx_m1/dx_m1_thermo_person.py --config thermo_dx_m1/config.yaml
+```
+
+종료는 `q` 또는 `Esc`.
+
+## 반드시 확인할 사항
+
+1. `v4l2-ctl --list-devices` 및 TmSDK 예제에서 카메라가 보이는지 먼저 확인한다.
+2. detector는 COCO class 0(person), DeepLab 기본값은 VOC person class 15이다. 모델 학습 데이터가 다르면 `segmentation_person_class`를 수정한다.
+3. AI 모델은 일반 RGB 학습 모델이다. TMC160 열화상 pseudo-color에서 정확도가 낮으면 열화상 데이터로 재학습/컴파일해야 한다.
+4. TmSDK 릴리스에 따라 `TmFrame` 원시 Y16 메서드 이름이 다를 수 있다. 실행 중 `raw accessor not found`가 나오면 다음 명령 결과를 확인한다.
+
+```bash
+python3 - <<'PY'
+import sys
+sys.path.insert(0, '/opt/TmSDK/Modules/Shared/Managed/Python')
+from TmCore import TmCamera
+print([x for x in dir(TmCamera) if not x.startswith('_')])
+PY
+```
+
+해당 버전의 `TmFrame`에서 원시 픽셀 배열을 반환하는 이름을 `ThermoEyeCamera.max_temperature()`의 후보 목록에 추가한다. 공식 예제처럼 사각 ROI를 `TmRoiManager`로 측정하는 방식으로도 교체할 수 있다.
+
+## 카메라가 RGB 카메라와 별도인 경우
+
+현재 코드는 동일 열화상 프레임에서 AI와 온도를 처리하므로 좌표 정합이 필요 없다. 별도 RGB 카메라에서 AI를 수행하려면 checkerboard/열원 표적으로 homography를 구해 RGB mask를 160x120 열화상 좌표로 `cv2.warpPerspective`한 뒤 온도를 계산해야 한다.
+

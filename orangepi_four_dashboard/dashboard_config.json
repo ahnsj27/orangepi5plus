@@ -1,0 +1,7 @@
+{
+  "search_root": "~/nfs",
+  "stereo": {"directory": "auto", "args": []},
+  "face": {"directory": "auto", "args": []},
+  "bms": {"directory": "auto", "args": []},
+  "sensor": {"directory": "auto", "args": ["--autoconnect"]}
+}
